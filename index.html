@@ -1,0 +1,696 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <title>Barça 4–0 Comeback vs Atlético</title>
+  <style>
+    html, body { margin:0; padding:0; background:#07121e; height:100%; overflow:hidden; }
+    canvas { display:block; width:100vw; height:100vh; touch-action:none; }
+
+    .hud {
+      position:fixed; left:0; top:0; right:0;
+      display:flex; justify-content:space-between; gap:10px; align-items:flex-start;
+      padding:10px 12px; color:#fff; font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      background:linear-gradient(to bottom, rgba(0,0,0,.55), rgba(0,0,0,0));
+      pointer-events:none;
+    }
+    .hud .stack { display:flex; flex-direction:column; gap:6px; }
+    .hud .box {
+      pointer-events:none;
+      font-weight:900;
+      text-shadow:0 2px 10px rgba(0,0,0,.6);
+      letter-spacing:.2px;
+    }
+    .hud .sub {
+      font-weight:700;
+      opacity:.9;
+      text-shadow:0 2px 10px rgba(0,0,0,.6);
+    }
+
+    .hint {
+      position:fixed; left:12px; bottom:12px; right:12px;
+      color:rgba(255,255,255,.88); font-family:system-ui;
+      font-size:13px; line-height:1.25;
+      text-shadow:0 2px 12px rgba(0,0,0,.7);
+      user-select:none; pointer-events:none;
+      padding-right:160px;
+    }
+
+    .btns {
+      position:fixed; right:12px; bottom:12px;
+      display:flex; flex-direction:column; gap:10px;
+      align-items:flex-end;
+    }
+    .btn {
+      width:120px; height:58px; border-radius:16px;
+      border:2px solid rgba(255,255,255,.65);
+      background:rgba(30,144,255,.88);
+      color:#fff; font-weight:1000; font-size:16px;
+      display:flex; align-items:center; justify-content:center;
+      user-select:none; -webkit-user-select:none;
+      touch-action:none;
+      box-shadow:0 10px 28px rgba(0,0,0,.35);
+    }
+    .btn.secondary { background:rgba(250,180,10,.88); }
+    .btn.danger { background:rgba(210,20,45,.88); }
+    .btn.cooldown { opacity:.45; filter:saturate(.6); }
+    .btn small { font-weight:900; opacity:.9; margin-left:6px; }
+
+    .overlay {
+      position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+      background:rgba(0,0,0,.58); color:#fff; font-family:system-ui;
+      text-align:center; padding:24px;
+    }
+    .overlay.show { display:flex; }
+    .card {
+      max-width:560px; width:100%;
+      background:rgba(16,26,44,.95);
+      border:1px solid rgba(255,255,255,.18);
+      border-radius:18px; padding:18px;
+      box-shadow:0 18px 55px rgba(0,0,0,.6);
+    }
+    .card h1 { margin:0 0 8px; font-size:22px; }
+    .card p { margin:6px 0; opacity:.92; }
+    .restart {
+      margin-top:14px; display:inline-block; padding:10px 14px;
+      background:#1e90ff; color:#fff; border-radius:12px;
+      font-weight:900; text-decoration:none;
+    }
+
+    .toast {
+      position:fixed; left:50%; bottom:120px;
+      transform:translateX(-50%);
+      background:rgba(0,0,0,.55);
+      color:#fff;
+      font-family:system-ui;
+      font-weight:900;
+      padding:10px 14px;
+      border-radius:14px;
+      border:1px solid rgba(255,255,255,.2);
+      text-shadow:0 2px 10px rgba(0,0,0,.7);
+      opacity:0;
+      transition:opacity .18s ease;
+      pointer-events:none;
+      max-width:min(560px, 90vw);
+    }
+    .toast.show { opacity:1; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="stack">
+      <div class="box" id="scoreBox">ATL 4 — 0 FCB</div>
+      <div class="sub" id="scorerBox">Scorer: —</div>
+    </div>
+    <div class="stack" style="align-items:flex-end;">
+      <div class="box" id="timeBox">Time: 60</div>
+      <div class="sub" id="shotBox">Shot: NORMAL</div>
+    </div>
+  </div>
+
+  <div class="hint">Drag left side to move. Tap a shot button to shoot. Score 4 goals to complete the 4–0 comeback.</div>
+
+  <div class="btns">
+    <div class="btn danger" id="shootBtn">SHOOT</div>
+    <div class="btn" id="powerBtn">POWER <small id="powerCd"></small></div>
+    <div class="btn secondary" id="curlBtn">CURL <small id="curlCd"></small></div>
+    <div class="btn" id="chipBtn">CHIP <small id="chipCd"></small></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <h1 id="endTitle">Result</h1>
+      <p id="endText"></p>
+      <a class="restart" href="#" id="restartBtn">Restart</a>
+    </div>
+  </div>
+
+  <canvas id="c"></canvas>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  function resize() {
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    canvas.width = Math.floor(innerWidth * dpr);
+    canvas.height = Math.floor(innerHeight * dpr);
+    canvas.dpr = dpr;
+  }
+  window.addEventListener('resize', resize, {passive:true});
+  resize();
+
+  // HUD
+  const scoreBox = document.getElementById('scoreBox');
+  const timeBox = document.getElementById('timeBox');
+  const scorerBox = document.getElementById('scorerBox');
+  const shotBox = document.getElementById('shotBox');
+
+  const overlay = document.getElementById('overlay');
+  const endTitle = document.getElementById('endTitle');
+  const endText = document.getElementById('endText');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const toast = document.getElementById('toast');
+
+  // Buttons
+  const shootBtn = document.getElementById('shootBtn');
+  const powerBtn = document.getElementById('powerBtn');
+  const curlBtn = document.getElementById('curlBtn');
+  const chipBtn = document.getElementById('chipBtn');
+  const powerCd = document.getElementById('powerCd');
+  const curlCd = document.getElementById('curlCd');
+  const chipCd = document.getElementById('chipCd');
+
+  // Simple toast
+  let toastT = 0;
+  function showToast(text) {
+    toast.textContent = text;
+    toast.classList.add('show');
+    toastT = 1.25;
+  }
+
+  // Players for goal announcements (Barça)
+  const BARCA_PLAYERS = [
+    "Lamine Yamal",
+    "Robert Lewandowski",
+    "Raphinha",
+    "Pedri",
+    "Gavi",
+    "Fermín López",
+    "João Félix"
+  ];
+
+  // Game state
+  const STATE = {
+    running: true,
+    timeLeft: 65,       // slight boost for mobile fun
+    barcaGoals: 0,
+    atletiGoals: 4,
+    shake: 0,
+    lastScorer: "—",
+    lastShot: "NORMAL",
+    selectedShot: "NORMAL",
+    cd: { POWER: 0, CURL: 0, CHIP: 0 },
+    // gets harder as comeback progresses
+    difficulty: 0,
+  };
+
+  // Field layout
+  function world() {
+    const w = canvas.width, h = canvas.height, dpr = canvas.dpr;
+    return {
+      W: w, H: h, dpr,
+      fieldX: 24 * dpr,
+      fieldY: 80 * dpr,
+      fieldW: w - 48 * dpr,
+      fieldH: h - 120 * dpr,
+      goalW: 190 * dpr,
+      goalH: 22 * dpr,
+    };
+  }
+
+  // Entities
+  const player = { x:0, y:0, r:16, vx:0, vy:0, speed:260, facingX:0, facingY:-1 };
+  const ball = { x:0, y:0, r:8, vx:0, vy:0, spin:0, z:0, vz:0, maxSpeed:700 };
+  const keeper = { x:0, y:0, w:60, h:16, speed:210, dir:1, reaction:0.45 };
+
+  // Touch joystick (left side)
+  let joy = { active:false, id:null, sx:0, sy:0, dx:0, dy:0, max:70 };
+
+  function resetPositions() {
+    const {fieldX, fieldY, fieldW, fieldH, dpr} = world();
+    player.r = 18 * dpr;
+    ball.r = 9 * dpr;
+
+    player.x = fieldX + fieldW * 0.5;
+    player.y = fieldY + fieldH * 0.80;
+
+    ball.x = player.x;
+    ball.y = player.y - player.r - ball.r - 2*dpr;
+    ball.vx = 0; ball.vy = 0;
+    ball.spin = 0;
+    ball.z = 0; ball.vz = 0;
+
+    keeper.w = 78 * dpr;
+    keeper.h = 18 * dpr;
+    keeper.x = fieldX + fieldW * 0.5;
+    keeper.y = fieldY + 28 * dpr;
+    keeper.dir = Math.random() < 0.5 ? -1 : 1;
+
+    // Keeper gets better as you score
+    STATE.difficulty = STATE.barcaGoals;
+    keeper.speed = (210 + STATE.difficulty*18) ;
+    keeper.reaction = 0.45 + STATE.difficulty*0.05; // tracks ball more
+  }
+
+  function restartGame() {
+    STATE.running = true;
+    STATE.timeLeft = 65;
+    STATE.barcaGoals = 0;
+    STATE.atletiGoals = 4;
+    STATE.shake = 0;
+    STATE.lastScorer = "—";
+    STATE.lastShot = "NORMAL";
+    STATE.selectedShot = "NORMAL";
+    STATE.cd.POWER = 0; STATE.cd.CURL = 0; STATE.cd.CHIP = 0;
+    overlay.classList.remove('show');
+    scorerBox.textContent = "Scorer: —";
+    shotBox.textContent = "Shot: NORMAL";
+    resetPositions();
+    lastT = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  restartBtn.addEventListener('click', (e) => { e.preventDefault(); restartGame(); });
+
+  function endGame(won) {
+    STATE.running = false;
+    overlay.classList.add('show');
+    if (won) {
+      endTitle.textContent = "COMEBACK SUCCESS!";
+      endText.textContent = `FCB complete the 4–0 comeback: ATL 4 — ${STATE.barcaGoals} FCB. Last goal: ${STATE.lastScorer} (${STATE.lastShot}).`;
+    } else {
+      endTitle.textContent = "Time’s Up!";
+      endText.textContent = `Final score: ATL 4 — ${STATE.barcaGoals} FCB. You needed 4 goals to complete the comeback.`;
+    }
+  }
+
+  // Input helpers
+  function queueShot(shotType) {
+    // if special, check cooldown
+    if (shotType !== "NORMAL") {
+      if (STATE.cd[shotType] > 0) return;
+      STATE.cd[shotType] = (shotType === "POWER") ? 4.0 : (shotType === "CURL" ? 5.0 : 6.0);
+    }
+    STATE.selectedShot = shotType;
+    attemptShoot();
+  }
+
+  function attemptShoot() {
+    // must be close to ball
+    const {dpr} = world();
+    const dx = ball.x - player.x, dy = ball.y - player.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > player.r + ball.r + 14*dpr) { showToast("Get closer to the ball!"); return; }
+
+    // kick direction (facing)
+    let fx = player.facingX, fy = player.facingY;
+    let mag = Math.hypot(fx, fy);
+    if (mag < 0.001) { fx = 0; fy = -1; mag = 1; }
+    fx /= mag; fy /= mag;
+
+    const shot = STATE.selectedShot;
+    STATE.lastShot = shot;
+    shotBox.textContent = "Shot: " + shot;
+
+    // Base power
+    let power = 560 * dpr;
+    ball.spin = 0;
+    ball.z = 0; ball.vz = 0;
+
+    if (shot === "POWER") {
+      power = 700 * dpr;
+      // slight aim assist to goal
+      fy -= 0.08;
+    } else if (shot === "CURL") {
+      power = 600 * dpr;
+      // spin direction depends on stick (or facing x)
+      const side = (joy.active ? joy.dx : fx*joy.max) || fx*joy.max;
+      ball.spin = (side >= 0 ? 1 : -1) * (260 * dpr); // curve force
+    } else if (shot === "CHIP") {
+      power = 520 * dpr;
+      ball.z = 0;
+      ball.vz = -420 * dpr; // up (negative is up in our simple z)
+    } else {
+      power = 560 * dpr;
+    }
+
+    ball.vx = fx * power;
+    ball.vy = fy * power;
+
+    // Make the comeback feel dramatic: tiny screen shake
+    STATE.shake = 10 * dpr;
+
+    // Reset selected shot back to normal so player must tap again
+    STATE.selectedShot = "NORMAL";
+  }
+
+  // Buttons
+  function bindBtn(el, fn) {
+    const handler = (e) => { e.preventDefault(); fn(); };
+    el.addEventListener('pointerdown', handler);
+    el.addEventListener('touchstart', handler, {passive:false});
+  }
+  bindBtn(shootBtn, () => queueShot("NORMAL"));
+  bindBtn(powerBtn, () => queueShot("POWER"));
+  bindBtn(curlBtn, () => queueShot("CURL"));
+  bindBtn(chipBtn, () => queueShot("CHIP"));
+
+  // Pointer controls for joystick
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.clientX > innerWidth * 0.55) return;
+    joy.active = true; joy.id = e.pointerId;
+    joy.sx = e.clientX; joy.sy = e.clientY;
+    joy.dx = 0; joy.dy = 0;
+    canvas.setPointerCapture(e.pointerId);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!joy.active || e.pointerId !== joy.id) return;
+    const dx = e.clientX - joy.sx;
+    const dy = e.clientY - joy.sy;
+    const m = Math.hypot(dx, dy);
+    const max = joy.max;
+    const k = (m > max) ? (max / m) : 1;
+    joy.dx = dx * k;
+    joy.dy = dy * k;
+
+    // update facing
+    const fx = joy.dx, fy = joy.dy;
+    const mag = Math.hypot(fx, fy);
+    if (mag > 4) {
+      player.facingX = fx / mag;
+      player.facingY = fy / mag;
+    }
+  });
+
+  function endJoy(e) {
+    if (!joy.active || e.pointerId !== joy.id) return;
+    joy.active = false; joy.id = null;
+    joy.dx = 0; joy.dy = 0;
+  }
+  canvas.addEventListener('pointerup', endJoy);
+  canvas.addEventListener('pointercancel', endJoy);
+
+  // Utils
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function randChoice(arr) { return arr[(Math.random()*arr.length)|0]; }
+
+  function updateCooldownUI() {
+    const fmt = (t) => t > 0 ? `(${Math.ceil(t)})` : "";
+    powerCd.textContent = fmt(STATE.cd.POWER);
+    curlCd.textContent = fmt(STATE.cd.CURL);
+    chipCd.textContent = fmt(STATE.cd.CHIP);
+
+    powerBtn.classList.toggle("cooldown", STATE.cd.POWER > 0);
+    curlBtn.classList.toggle("cooldown", STATE.cd.CURL > 0);
+    chipBtn.classList.toggle("cooldown", STATE.cd.CHIP > 0);
+  }
+
+  function update(dt) {
+    if (!STATE.running) return;
+
+    // toast timer
+    if (toastT > 0) {
+      toastT -= dt;
+      if (toastT <= 0) toast.classList.remove('show');
+    }
+
+    // time
+    STATE.timeLeft -= dt;
+    if (STATE.timeLeft <= 0) { STATE.timeLeft = 0; endGame(false); return; }
+
+    // cooldown tick
+    STATE.cd.POWER = Math.max(0, STATE.cd.POWER - dt);
+    STATE.cd.CURL  = Math.max(0, STATE.cd.CURL  - dt);
+    STATE.cd.CHIP  = Math.max(0, STATE.cd.CHIP  - dt);
+    updateCooldownUI();
+
+    const {fieldX, fieldY, fieldW, fieldH, dpr} = world();
+
+    // player move
+    let ax = 0, ay = 0;
+    if (joy.active) { ax = joy.dx / joy.max; ay = joy.dy / joy.max; }
+    player.vx = ax * player.speed * dpr;
+    player.vy = ay * player.speed * dpr;
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+
+    // bounds
+    player.x = clamp(player.x, fieldX + player.r, fieldX + fieldW - player.r);
+    player.y = clamp(player.y, fieldY + player.r, fieldY + fieldH - player.r);
+
+    // ball movement + friction
+    ball.x += ball.vx * dt;
+    ball.y += ball.vy * dt;
+
+    // curve / spin (CURL shot)
+    if (Math.abs(ball.spin) > 0.01) {
+      // apply sideways acceleration based on current forward direction
+      ball.vx += (ball.spin * dt) * 0.0025;
+      ball.spin *= Math.pow(0.985, dt * 60);
+    }
+
+    // chip vertical (simple fake z)
+    if (Math.abs(ball.vz) > 0.01 || ball.z < 0) {
+      // gravity
+      ball.vz += (980 * dpr) * dt;
+      ball.z += ball.vz * dt;
+      if (ball.z >= 0) { ball.z = 0; ball.vz *= -0.15; }
+    }
+
+    // friction
+    ball.vx *= Math.pow(0.985, dt * 60);
+    ball.vy *= Math.pow(0.985, dt * 60);
+
+    // wall collisions
+    const bxMin = fieldX + ball.r;
+    const bxMax = fieldX + fieldW - ball.r;
+    const byMin = fieldY + ball.r;
+    const byMax = fieldY + fieldH - ball.r;
+
+    if (ball.x < bxMin) { ball.x = bxMin; ball.vx *= -0.75; }
+    if (ball.x > bxMax) { ball.x = bxMax; ball.vx *= -0.75; }
+    if (ball.y < byMin) { ball.y = byMin; ball.vy *= -0.75; }
+    if (ball.y > byMax) { ball.y = byMax; ball.vy *= -0.75; }
+
+    // dribble assist when close and ball slow
+    const pdx = ball.x - player.x, pdy = ball.y - player.y;
+    const pDist = Math.hypot(pdx, pdy);
+    const near = player.r + ball.r + 6*dpr;
+    const ballSpeed = Math.hypot(ball.vx, ball.vy);
+    if (pDist < near && ballSpeed < 230*dpr) {
+      const t = 0.12;
+      ball.x += (player.x + player.facingX*(player.r+ball.r+2*dpr) - ball.x) * t;
+      ball.y += (player.y + player.facingY*(player.r+ball.r+2*dpr) - ball.y) * t;
+    }
+
+    // keeper movement
+    keeper.x += keeper.dir * keeper.speed * dpr * dt;
+
+    const kMin = fieldX + keeper.w*0.5;
+    const kMax = fieldX + fieldW - keeper.w*0.5;
+    if (keeper.x < kMin) { keeper.x = kMin; keeper.dir = 1; }
+    if (keeper.x > kMax) { keeper.x = kMax; keeper.dir = -1; }
+
+    // tracking: stronger if ball is approaching goal area
+    if (ball.y < fieldY + fieldH*0.50) {
+      const diff = ball.x - keeper.x;
+      keeper.x += clamp(diff, -1, 1) * (120*dpr) * keeper.reaction * dt;
+      keeper.x = clamp(keeper.x, kMin, kMax);
+    }
+
+    // goal + keeper blocks
+    const goalW = 190*dpr;
+    const goalX1 = fieldX + fieldW*0.5 - goalW*0.5;
+    const goalX2 = fieldX + fieldW*0.5 + goalW*0.5;
+    const goalLineY = fieldY + 18*dpr;
+
+    // keeper rectangle collision (chip can pass if ball is "in air" enough)
+    const kLeft = keeper.x - keeper.w*0.5;
+    const kRight = keeper.x + keeper.w*0.5;
+    const kTop = keeper.y - keeper.h*0.5;
+    const kBottom = keeper.y + keeper.h*0.5;
+
+    const inAir = (ball.z < -35*dpr); // negative = above ground
+    const keeperCanReach = !inAir;    // chip can beat keeper if high enough
+
+    if (keeperCanReach &&
+        ball.x + ball.r > kLeft && ball.x - ball.r < kRight &&
+        ball.y + ball.r > kTop  && ball.y - ball.r < kBottom) {
+      const pushX = (ball.x - keeper.x) * 7;
+      ball.vx += pushX;
+      ball.vy = Math.abs(ball.vy) + (280*dpr + STATE.difficulty*20*dpr);
+      STATE.shake = 12*dpr;
+      showToast("OBLAK SAVES!");
+    }
+
+    // goal check (ball crossing top line inside posts)
+    if (ball.y - ball.r <= goalLineY && ball.x >= goalX1 && ball.x <= goalX2) {
+      STATE.barcaGoals += 1;
+      STATE.lastScorer = randChoice(BARCA_PLAYERS);
+
+      scoreBox.textContent = `ATL ${STATE.atletiGoals} — ${STATE.barcaGoals} FCB`;
+      scorerBox.textContent = `Scorer: ${STATE.lastScorer}`;
+      showToast(`GOAL! ${STATE.lastScorer} (${STATE.lastShot})`);
+
+      STATE.shake = 16*dpr;
+
+      if (STATE.barcaGoals >= 4) { endGame(true); return; }
+      resetPositions();
+    }
+
+    timeBox.textContent = `Time: ${Math.ceil(STATE.timeLeft)}`;
+  }
+
+  function draw() {
+    const {W, H, fieldX, fieldY, fieldW, fieldH, dpr, goalW, goalH} = world();
+
+    // screen shake
+    let sx = 0, sy = 0;
+    if (STATE.shake > 0) {
+      sx = (Math.random() - 0.5) * STATE.shake;
+      sy = (Math.random() - 0.5) * STATE.shake;
+      STATE.shake *= 0.86;
+      if (STATE.shake < 0.3) STATE.shake = 0;
+    }
+
+    ctx.save();
+    ctx.clearRect(0,0,W,H);
+    ctx.translate(sx, sy);
+
+    // background night + "Camp Nou lights" vibe
+    const grad = ctx.createLinearGradient(0,0,0,H);
+    grad.addColorStop(0, "#06101b");
+    grad.addColorStop(1, "#03070d");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,W,H);
+
+    // light beams
+    ctx.globalAlpha = 0.08;
+    ctx.fillStyle = "#ffffff";
+    for (let i=0;i<6;i++){
+      const x = (i/5) * W;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 140*dpr, H);
+      ctx.lineTo(x - 140*dpr, H);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // field
+    ctx.fillStyle = "#0e6b3b";
+    roundRect(ctx, fieldX, fieldY, fieldW, fieldH, 18*dpr);
+    ctx.fill();
+
+    // stripes
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = "#ffffff";
+    const stripeW = fieldW / 7;
+    for (let i=0;i<7;i+=2) ctx.fillRect(fieldX + i*stripeW, fieldY, stripeW, fieldH);
+    ctx.globalAlpha = 1;
+
+    // lines
+    ctx.strokeStyle = "rgba(255,255,255,.88)";
+    ctx.lineWidth = 2*dpr;
+    roundRect(ctx, fieldX, fieldY, fieldW, fieldH, 18*dpr);
+    ctx.stroke();
+
+    // mid line & circle
+    ctx.beginPath();
+    ctx.moveTo(fieldX, fieldY + fieldH*0.5);
+    ctx.lineTo(fieldX + fieldW, fieldY + fieldH*0.5);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(fieldX + fieldW*0.5, fieldY + fieldH*0.5, 70*dpr, 0, Math.PI*2);
+    ctx.stroke();
+
+    // goal at top
+    const gx = fieldX + fieldW*0.5 - goalW*0.5;
+    const gy = fieldY + 8*dpr;
+    ctx.strokeStyle = "rgba(255,255,255,.95)";
+    ctx.lineWidth = 3*dpr;
+    ctx.strokeRect(gx, gy, goalW, goalH);
+
+    // keeper (Atleti red)
+    ctx.fillStyle = "#d1122b";
+    ctx.fillRect(keeper.x - keeper.w*0.5, keeper.y - keeper.h*0.5, keeper.w, keeper.h);
+
+    // player (Barça blue)
+    ctx.beginPath();
+    ctx.fillStyle = "#1e4cff";
+    ctx.arc(player.x, player.y, player.r, 0, Math.PI*2);
+    ctx.fill();
+
+    // facing marker
+    ctx.beginPath();
+    ctx.strokeStyle = "rgba(255,255,255,.9)";
+    ctx.lineWidth = 3*dpr;
+    ctx.moveTo(player.x, player.y);
+    ctx.lineTo(player.x + player.facingX*player.r*1.35, player.y + player.facingY*player.r*1.35);
+    ctx.stroke();
+
+    // ball shadow + ball (with chip height)
+    const ballDrawY = ball.y + ball.z; // z is negative when in air
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath();
+    ctx.fillStyle = "#000";
+    ctx.ellipse(ball.x, ball.y, ball.r*1.2, ball.r*0.65, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath();
+    ctx.fillStyle = "#ffffff";
+    ctx.arc(ball.x, ballDrawY, ball.r, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,.25)";
+    ctx.lineWidth = 2*dpr;
+    ctx.stroke();
+
+    // joystick visual
+    if (joy.active) {
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.fillStyle = "rgba(255,255,255,.14)";
+      ctx.arc(joy.sx*dpr, joy.sy*dpr, 42*dpr, 0, Math.PI*2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.fillStyle = "rgba(255,255,255,.33)";
+      ctx.arc((joy.sx + joy.dx)*dpr, (joy.sy + joy.dy)*dpr, 22*dpr, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w/2, h/2);
+    ctx.beginPath();
+    ctx.moveTo(x+rr, y);
+    ctx.arcTo(x+w, y, x+w, y+h, rr);
+    ctx.arcTo(x+w, y+h, x, y+h, rr);
+    ctx.arcTo(x, y+h, x, y, rr);
+    ctx.arcTo(x, y, x+w, y, rr);
+    ctx.closePath();
+  }
+
+  let lastT = performance.now();
+  function loop(t) {
+    const dt = Math.min(0.033, (t - lastT) / 1000);
+    lastT = t;
+    update(dt);
+    draw();
+    if (STATE.running) requestAnimationFrame(loop);
+  }
+
+  // init
+  scoreBox.textContent = `ATL ${STATE.atletiGoals} — ${STATE.barcaGoals} FCB`;
+  timeBox.textContent = `Time: ${STATE.timeLeft}`;
+  scorerBox.textContent = `Scorer: —`;
+  shotBox.textContent = `Shot: NORMAL`;
+  resetPositions();
+  updateCooldownUI();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
